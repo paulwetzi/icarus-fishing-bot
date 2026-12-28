@@ -19,7 +19,7 @@ REFERENCE_HEIGHT = 1440
 WATER_BAR = (858, 975, 1789, 1016)
 PROGRESS_BAR = (858, 947, 1789, 960)
 PANEL_HEADER = (900, 893, 1650, 925)
-HOOK_AREA = (640, 200, 1920, 1240)
+HOOK_AREA = (1080, 480, 1480, 1190)  # the line always lands near the centre
 ROD_KEYS = (2472, 1003, 2516, 1177)  # mouse and key symbols shown while holding the rod
 ROD_MARGIN = 12
 HEALTH_BAR = (38, 1290, 249, 1313)
@@ -29,7 +29,12 @@ HOOK_DIAMETER = 34
 # Water without a line scores up to 0.36 with the pale marker, but higher with
 # the yellow one, which looks more like a plain blob.
 HOOK_THRESHOLDS = {"waiting": 0.46, "bite": 0.52}
-HOOK_SEARCH_SCALE = 0.5  # searching at half size is about ten times faster
+HOOK_COLOR = (125, 178, 165)  # BGR of the pale marker, the same by day and night
+HOOK_COLOR_SPREAD = 45
+HOOK_SIZES = (1.0, 1.12, 1.06, 0.94)  # the marker shrinks and grows slightly
+# With the line in the water scores are at least 0.52, without it at most 0.34.
+HOOK_THRESHOLD = 0.43
+BITE_THRESHOLD = 0.52
 
 
 @dataclass(frozen=True)
@@ -109,42 +114,69 @@ def read_minigame(image: np.ndarray) -> Minigame | None:
     return Minigame(zone[0] / width, zone[1] / width, fish, float(filled.mean()))
 
 
-@lru_cache(maxsize=8)
-def _hook_template(name: str, height: int) -> np.ndarray:
-    template = cv2.imread(str(ASSETS / f"hook_{name}.png"), cv2.IMREAD_GRAYSCALE)
-    if template is None:
-        raise FileNotFoundError(ASSETS / f"hook_{name}.png")
-    scale = HOOK_SEARCH_SCALE * height / REFERENCE_HEIGHT
+def _read_asset(name: str, flags: int) -> np.ndarray:
+    image = cv2.imread(str(ASSETS / name), flags)
+    if image is None:
+        raise FileNotFoundError(ASSETS / name)
+    return image
+
+
+def _hook_likeness(image: np.ndarray) -> np.ndarray:
+    """How close every pixel is to the colour of the pale marker, slightly blurred."""
+    distance = cv2.absdiff(image, np.array((*HOOK_COLOR, 0), np.float64))
+    squared = cv2.transform(cv2.multiply(distance, distance, dtype=cv2.CV_32F), np.ones((1, 3)))
+    likeness = cv2.exp(squared / (-2 * HOOK_COLOR_SPREAD**2)) * 100
+    return cv2.GaussianBlur(likeness, (0, 0), 0.8)
+
+
+@lru_cache(maxsize=2)
+def _waiting_templates(height: int) -> list[np.ndarray]:
+    template = _hook_likeness(_read_asset("hook_waiting.png", cv2.IMREAD_COLOR))
+    scale = height / REFERENCE_HEIGHT
+    return [
+        cv2.resize(template, None, fx=scale * size, fy=scale * size, interpolation=cv2.INTER_LINEAR)
+        for size in HOOK_SIZES
+    ]
+
+
+def find_waiting_marker(image: np.ndarray) -> float:
+    """Return how well the best spot matches the pale marker (0..1)."""
+    likeness = _hook_likeness(crop(image, HOOK_AREA))
+    squares = likeness * likeness
+    best = 0.0
+    for template in _waiting_templates(image.shape[0]):
+        scores = cv2.matchTemplate(likeness, template, cv2.TM_CCOEFF_NORMED)
+        height, width = template.shape
+        rows, columns = scores.shape
+        mean = cv2.boxFilter(likeness, -1, (width, height), anchor=(0, 0))[:rows, :columns]
+        mean_square = cv2.boxFilter(squares, -1, (width, height), anchor=(0, 0))[:rows, :columns]
+        contrast = np.sqrt(np.maximum(mean_square - mean * mean, 0))
+        scores *= contrast / (contrast + 3)  # flat areas must not match by chance
+        best = max(best, float(scores.max()))
+        if best > HOOK_THRESHOLD:
+            break  # found, the other sizes are not needed
+    return best
+
+
+@lru_cache(maxsize=2)
+def _bite_template(height: int) -> np.ndarray:
+    scale = height / REFERENCE_HEIGHT
+    template = _read_asset("hook_bite.png", cv2.IMREAD_GRAYSCALE)
     return cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
 
 
-def find_marker(image: np.ndarray, area=HOOK_AREA) -> str | None:
-    """Return "waiting" (pale marker), "bite" (yellow marker) or None.
-
-    The shape finds the marker, the colour of its lines tells the state.
-    """
-    region = cv2.resize(
-        crop(image, area),
-        None,
-        fx=HOOK_SEARCH_SCALE,
-        fy=HOOK_SEARCH_SCALE,
-        interpolation=cv2.INTER_AREA,
-    )
-    gray = region.max(axis=2)  # brightest channel: yellow and pale look alike
-    best = (0.0, None)
-    for name, threshold in HOOK_THRESHOLDS.items():
-        template = _hook_template(name, image.shape[0])
-        scores = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
-        _, score, _, (x, y) = cv2.minMaxLoc(scores)
-        if score < max(threshold, best[0]):
-            continue
-        height, width = template.shape
-        patch = region[y : y + height, x : x + width]
-        lines = patch[template >= np.percentile(template, 80)].astype(np.int16)
-        blue, _, red = np.median(lines, axis=0)
-        if name == ("bite" if red - blue > 60 else "waiting"):
-            best = (score, name)
-    return best[1]
+def find_bite_marker(image: np.ndarray) -> bool:
+    region = crop(image, HOOK_AREA)
+    template = _bite_template(image.shape[0])
+    scores = cv2.matchTemplate(region.max(axis=2), template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, (x, y) = cv2.minMaxLoc(scores)
+    if score < BITE_THRESHOLD:
+        return False
+    height, width = template.shape
+    patch = region[y : y + height, x : x + width]
+    lines = patch[template >= np.percentile(template, 80)].astype(np.int16)
+    blue, _, red = np.median(lines, axis=0)
+    return bool(red - blue > 60)
 
 
 def find_yellow_disc(image: np.ndarray, area=HOOK_AREA) -> bool:
@@ -166,14 +198,14 @@ def find_yellow_disc(image: np.ndarray, area=HOOK_AREA) -> bool:
 
 def find_hook(image: np.ndarray) -> str | None:
     """Return "waiting", "bite" or None."""
-    return "bite" if find_yellow_disc(image) else find_marker(image)
+    if find_yellow_disc(image) or find_bite_marker(image):
+        return "bite"
+    return "waiting" if find_waiting_marker(image) > HOOK_THRESHOLD else None
 
 
 @lru_cache(maxsize=2)
 def _rod_template(height: int) -> np.ndarray:
-    template = cv2.imread(str(ASSETS / "rod_keys.png"), cv2.IMREAD_GRAYSCALE)
-    if template is None:
-        raise FileNotFoundError(ASSETS / "rod_keys.png")
+    template = _read_asset("rod_keys.png", cv2.IMREAD_GRAYSCALE)
     scale = height / REFERENCE_HEIGHT
     return cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
 

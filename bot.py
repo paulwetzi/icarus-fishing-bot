@@ -26,7 +26,7 @@ ERROR_ALREADY_EXISTS = 183
 
 CAST_HOLD = 1.3  # s; shorter presses do not cast
 CAST_TIMEOUT = 3.0  # s until the hook marker must be visible
-MARKER_LOST = 5.0  # s without marker before the line counts as gone
+MARKER_LOST = 20.0  # s without marker before the line counts as gone; reeling in too early loses fish
 BITE_TIMEOUT = 60.0  # s without a bite before casting again; bites usually come after 25 s
 CLICK = 0.12
 HOOK_HOLD = 0.8  # s to hold while waiting for the minigame to open
