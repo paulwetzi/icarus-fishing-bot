@@ -1,0 +1,50 @@
+# Icarus fishing bot
+
+Casts, hooks and reels in fish in Icarus. It only looks at the game window
+and only sends mouse clicks to that window. It does not read or change game
+memory or files.
+
+This is an unofficial fan project, not affiliated with RocketWerkz. Ask before
+using it on someone else's server.
+
+## Use
+
+1. Start Icarus, take the fishing rod in hand and look at the water.
+2. Run `start-bot.cmd` (options: `--max-fish 10`, `--min-health 0.15`).
+3. Switch to Icarus and press **F8** to start. Press **F8** again to stop.
+   One beep means started, two beeps mean stopped.
+
+After starting you can use other windows: the clicks go straight to Icarus and
+your mouse stays free. Do not minimize Icarus, or the bot pauses (two beeps)
+until the window is back (one beep). F8 stops it from any window.
+Keep Icarus uncovered on the main monitor: if another window lies in front of it
+the bot still works, but Windows 10 then draws a yellow border around Icarus.
+It also pauses while a menu is open or the rod is not in hand, and stops after a
+minute of that.
+
+The bot stops when you lose health, when health is low, or after four failed
+casts in a row. If it stops by itself it saves the last image to `debug/`. The
+course of every lost minigame is saved there too.
+
+## Setup
+
+Windows 10 or 11 and Python 3.10.
+
+    py -3.10 -m venv .venv
+    .venv\Scripts\python -m pip install -r requirements.txt
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `bot.py` | fishing loop, safety stops, F8 |
+| `vision.py` | reads hook marker, catch panel and health bar |
+| `control.py` | decides when to hold the button in the minigame |
+| `capture.py`, `mouse.py` | window capture and mouse input |
+| `record.py`, `replay.py` | record a session, run the detection over it |
+| `test_bot.py` | tests against a simulated game |
+
+## Limits
+
+Measured at 2560x1440, with the wooden rod. Other 16:9 resolutions
+are scaled but untested.
