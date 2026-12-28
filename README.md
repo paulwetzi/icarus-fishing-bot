@@ -48,3 +48,7 @@ Windows 10 or 11 and Python 3.10.
 
 Measured at 2560x1440, with the wooden rod. Other 16:9 resolutions
 are scaled but untested.
+
+## License
+
+[MIT](LICENSE)
