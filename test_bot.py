@@ -152,7 +152,7 @@ class PauseAndResume(unittest.TestCase):
                         if away and game.now > switch_at + bot.FRAME_TIMEOUT + 0.1:
                             held_in_pause |= game.held
                     self.assertEqual(held_in_pause, set())
-                    self.assertEqual(beeps, [1, 2, 1])
+                    self.assertEqual(beeps, [1])
                     self.assertGreaterEqual(session.fisher.caught, 2)
                     session.update(game.now, None, False, True)
                     self.assertIsNone(session.fisher)  # F8 also ends a pause
@@ -186,13 +186,13 @@ class PauseAndResume(unittest.TestCase):
             with self.subTest(opened=opened):
                 session, beeps, held = self.run_with_menu(opened, opened + 20, 90)
                 self.assertEqual(held, set())
-                self.assertEqual(beeps, [1, 2, 1])
+                self.assertEqual(beeps, [1])
                 self.assertGreaterEqual(session.fisher.caught, 1)
 
     def test_ends_when_the_rod_stays_away(self):
         session, beeps, _ = self.run_with_menu(5, 200, 90)
         self.assertIsNone(session.fisher)
-        self.assertEqual(beeps, [1, 2, 2])
+        self.assertEqual(beeps, [1, 2])
 
     def test_does_not_start_in_a_menu(self):
         session, beeps, held = self.run_with_menu(-1, 200, 5)

@@ -199,7 +199,7 @@ def log(message: str) -> None:
 
 
 def beep(times: int) -> None:
-    """One beep: fishing started. Two beeps: fishing stopped, for any reason."""
+    """One beep: switched on. Two beeps: switched off, for any reason."""
     for _ in range(times):
         winsound.Beep(900, 120)
         time.sleep(0.08)
@@ -270,16 +270,15 @@ class Session:
             if self.paused:
                 self.paused = False
                 log("Continuing")
-                beep(1)
                 self.fisher.resume(now)
             self._fish(now, image)
 
     def _pause(self, reason: str) -> None:
+        """Pauses make no sound: beeps are only for switching on and off."""
         self.mouse.finish()
         if not self.paused:
             self.paused = True
             log(f"Paused: {reason}. Fishing continues by itself.")
-            beep(2)
 
     def _rod_ready(self, now: float, image) -> bool:
         """Never click into menus or with another tool in hand."""

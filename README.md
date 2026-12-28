@@ -15,12 +15,12 @@ using it on someone else's server.
    One beep means started, two beeps mean stopped.
 
 After starting you can use other windows: the clicks go straight to Icarus and
-your mouse stays free. Do not minimize Icarus, or the bot pauses (two beeps)
-until the window is back (one beep). F8 stops it from any window.
+your mouse stays free. Do not minimize Icarus, or the bot pauses until the
+window is back. F8 stops it from any window.
 Keep Icarus uncovered on the main monitor: if another window lies in front of it
 the bot still works, but Windows 10 then draws a yellow border around Icarus.
 It also pauses while a menu is open or the rod is not in hand, and stops after a
-minute of that.
+minute of that. Pauses are silent.
 
 The bot stops after four failed casts in a row. It does not watch your health and
 keeps fishing while you are attacked, so pick a safe spot. If it stops by itself it saves the last image to `debug/`. The
