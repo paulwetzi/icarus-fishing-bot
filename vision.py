@@ -22,7 +22,6 @@ PANEL_HEADER = (900, 893, 1650, 925)
 HOOK_AREA = (1080, 480, 1480, 1190)  # the line always lands near the centre
 ROD_KEYS = (2472, 1003, 2516, 1177)  # mouse and key symbols shown while holding the rod
 ROD_MARGIN = 12
-HEALTH_BAR = (38, 1290, 249, 1313)
 
 ASSETS = Path(__file__).parent / "assets"
 HOOK_DIAMETER = 34
@@ -222,15 +221,3 @@ def holds_rod(image: np.ndarray) -> bool:
         region.max(axis=2), _rod_template(image.shape[0]), cv2.TM_CCOEFF_NORMED
     )
     return float(scores.max()) > 0.8
-
-
-def read_health(image: np.ndarray) -> float | None:
-    """Filled fraction of the health bar, or None if the bar is not visible."""
-    bar = crop(image, HEALTH_BAR).max(axis=2)
-    # Dark digits lie on the bright filled part, so only look above and below them.
-    rows = max(1, bar.shape[0] // 8)
-    filled = np.median(np.vstack([bar[:rows], bar[-rows:]]), axis=0) > 150
-    run = _longest_run(filled, bridge=2)
-    if run is None or run[0] > 3:
-        return None
-    return run[1] / filled.size

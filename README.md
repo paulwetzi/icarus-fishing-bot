@@ -10,7 +10,7 @@ using it on someone else's server.
 ## Use
 
 1. Start Icarus, take the fishing rod in hand and look at the water.
-2. Run `start-bot.cmd` (options: `--max-fish 10`, `--min-health 0.15`).
+2. Run `start-bot.cmd` (option: `--max-fish 10`).
 3. Switch to Icarus and press **F8** to start. Press **F8** again to stop.
    One beep means started, two beeps mean stopped.
 
@@ -22,8 +22,8 @@ the bot still works, but Windows 10 then draws a yellow border around Icarus.
 It also pauses while a menu is open or the rod is not in hand, and stops after a
 minute of that.
 
-The bot stops when you lose health, when health is low, or after four failed
-casts in a row. If it stops by itself it saves the last image to `debug/`. The
+The bot stops after four failed casts in a row. It does not watch your health and
+keeps fishing while you are attacked, so pick a safe spot. If it stops by itself it saves the last image to `debug/`. The
 course of every lost minigame is saved there too.
 
 ## Setup
@@ -38,7 +38,7 @@ Windows 10 or 11 and Python 3.10.
 | File | Purpose |
 |---|---|
 | `bot.py` | fishing loop, safety stops, F8 |
-| `vision.py` | reads hook marker, catch panel and health bar |
+| `vision.py` | reads hook marker, catch panel and rod |
 | `control.py` | decides when to hold the button in the minigame |
 | `capture.py`, `mouse.py` | window capture and mouse input |
 | `record.py`, `replay.py` | record a session, run the detection over it |

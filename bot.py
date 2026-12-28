@@ -11,7 +11,6 @@ import csv
 import ctypes
 import time
 import winsound
-from collections import deque
 from pathlib import Path
 
 import cv2
@@ -19,7 +18,7 @@ import cv2
 from capture import CaptureError, WindowCapture
 from control import ZoneController
 from mouse import Mouse
-from vision import find_hook, holds_rod, read_health, read_minigame
+from vision import find_hook, holds_rod, read_minigame
 
 VK_F8 = 0x77
 ERROR_ALREADY_EXISTS = 183
@@ -40,8 +39,6 @@ ROD_BACK = 1.0  # s the rod must be visible again before fishing continues
 ROD_AWAY_LIMIT = 60.0  # s without the rod until fishing ends
 FRAME_TIMEOUT = 2.0  # s without a new image while the game is in front
 MAX_FAILED_CASTS = 4
-HEALTH_WINDOW = 10.0  # s
-HEALTH_DROP = 0.06  # fraction of the bar lost within the window: under attack
 
 
 class StopFishing(Exception):
@@ -51,10 +48,9 @@ class StopFishing(Exception):
 class Fisher:
     """State machine. `step` gets every frame and only uses the frame times."""
 
-    def __init__(self, mouse, log=print, min_health: float = 0.15):
+    def __init__(self, mouse, log=print):
         self.mouse = mouse
         self.log = log
-        self.min_health = min_health
         self.caught = self.lost = self.failed_casts = 0
         self.marker_works = False  # the pale marker has been recognised before
         self.state = "ready"
@@ -68,35 +64,15 @@ class Fisher:
         self.on_escape = lambda trace: None
         self.on_failed_cast = lambda image: None
         self.controller = ZoneController()
-        self._health: deque[tuple[float, float]] = deque()
 
     def _enter(self, state: str, now: float) -> None:
         self.state, self.since, self.streak = state, now, 0
 
     def step(self, now: float, image) -> None:
-        self._check_health(now, image)
         getattr(self, "_" + self.state)(now, image)
-
-    def _check_health(self, now: float, image) -> None:
-        health = read_health(image)
-        if health is None:
-            return
-        self._health.append((now, health))
-        while now - self._health[0][0] > HEALTH_WINDOW:
-            self._health.popleft()
-        # The median of three frames ignores single misread frames.
-        if len(self._health) < 3:
-            return
-        current = sorted(value for _, value in list(self._health)[-3:])[1]
-        if current < self.min_health:
-            raise StopFishing(f"health is low ({current:.0%})")
-        ordered = sorted(value for _, value in self._health)
-        if ordered[int(len(ordered) * 0.9)] - current > HEALTH_DROP:
-            raise StopFishing("you are losing health, probably an attack")
 
     def resume(self, now: float) -> None:
         """Continue after a pause; the line may or may not still be out."""
-        self._health.clear()
         self._enter("resuming", now)
 
     def _resuming(self, now: float, image) -> None:
@@ -250,10 +226,9 @@ def save_trace(trace: list[tuple]) -> None:
 class Session:
     """Starts, pauses, resumes and stops a Fisher."""
 
-    def __init__(self, mouse, max_fish: int | None = None, min_health: float = 0.15):
+    def __init__(self, mouse, max_fish: int | None = None):
         self.mouse = mouse
         self.max_fish = max_fish
-        self.min_health = min_health
         self.fisher: Fisher | None = None
         self.paused = False
         self.last_image = 0.0
@@ -270,7 +245,7 @@ class Session:
                     return
                 log("Started")
                 beep(1)
-                self.fisher = Fisher(self.mouse, log, self.min_health)
+                self.fisher = Fisher(self.mouse, log)
                 self.fisher.on_escape = save_trace
                 self.fisher.on_failed_cast = save_debug_image
                 self.paused = False
@@ -341,7 +316,7 @@ class Session:
         beep(2)
 
 
-def run(max_fish: int | None, min_health: float, start: bool = False) -> None:
+def run(max_fish: int | None, start: bool = False) -> None:
     user32 = ctypes.windll.user32
     # A named mutex disappears with its process, so it cannot be left behind.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -352,7 +327,7 @@ def run(max_fish: int | None, min_health: float, start: bool = False) -> None:
     index, f8_before = -1, False
     with WindowCapture() as capture:
         mouse = Mouse(capture.hwnd)
-        session = Session(mouse, max_fish, min_health)
+        session = Session(mouse, max_fish)
         log("Ready. Hold the rod, look at the water, then press F8 to start or stop.")
         try:
             while True:
@@ -382,9 +357,6 @@ def run(max_fish: int | None, min_health: float, start: bool = False) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--max-fish", type=int, help="stop after this many fish")
-    parser.add_argument(
-        "--min-health", type=float, default=0.15, help="stop below this fraction of the health bar"
-    )
     parser.add_argument("--start", action="store_true", help="start at once, without F8")
     options = parser.parse_args()
-    run(options.max_fish, options.min_health, options.start)
+    run(options.max_fish, options.start)

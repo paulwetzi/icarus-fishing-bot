@@ -21,7 +21,6 @@ class FakeGame:
         self.changed = 0.0
         self.press = None
         self.zone, self.speed, self.progress = 0.4, 0.0, 0.4
-        self.health = 0.5
         self.bite_after, self.castable, self.marker_visible = bite_after, castable, marker_visible
 
     def set(self, button, down):
@@ -84,7 +83,7 @@ class FishingLoop(unittest.TestCase):
     def play(self, game, seconds, during=None):
         fisher = bot.Fisher(game, log=lambda _: None)
         with mock.patch.multiple(
-            bot, find_hook=game.hook, read_minigame=game.minigame, read_health=lambda _: game.health
+            bot, find_hook=game.hook, read_minigame=game.minigame
         ):
             while game.now < seconds:
                 game.tick()
@@ -118,25 +117,11 @@ class FishingLoop(unittest.TestCase):
         fisher = bot.Fisher(game, log=lambda _: None)
         fisher.marker_works = True
         with mock.patch.multiple(
-            bot, find_hook=game.hook, read_minigame=game.minigame, read_health=lambda _: None
+            bot, find_hook=game.hook, read_minigame=game.minigame
         ), self.assertRaises(bot.StopFishing):
             while game.now < 90:
                 game.tick()
                 fisher.step(game.now, None)
-
-    def test_stops_when_attacked(self):
-        def attack(game):
-            if game.now > 10:
-                game.health = 0.35
-
-        with self.assertRaisesRegex(bot.StopFishing, "attack"):
-            self.play(FakeGame(), 30, attack)
-
-    def test_ignores_a_single_misread_health_value(self):
-        def glitch(game):
-            game.health = 0.0 if 9.98 < game.now < 10.02 else 0.5
-
-        self.assertGreaterEqual(self.play(FakeGame(), 40, glitch).caught, 1)
 
 
 class PauseAndResume(unittest.TestCase):
@@ -152,7 +137,6 @@ class PauseAndResume(unittest.TestCase):
                     bot,
                     find_hook=game.hook,
                     read_minigame=game.minigame,
-                    read_health=lambda _: 0.5,
                     holds_rod=lambda _: True,
                     beep=beeps.append,
                     log=lambda _: None,
@@ -183,7 +167,6 @@ class PauseAndResume(unittest.TestCase):
             bot,
             find_hook=game.hook,
             read_minigame=game.minigame,
-            read_health=lambda _: 0.5,
             holds_rod=in_menu,
             beep=beeps.append,
             log=lambda _: None,
