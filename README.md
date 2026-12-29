@@ -14,6 +14,11 @@ using it on someone else's server.
 3. Switch to Icarus and press **F8** to start. Press **F8** again to stop.
    One beep means started, two beeps mean stopped.
 
+To have the bot ready whenever Icarus runs, run `autostart.cmd` once. It then
+starts hidden with Windows, waits for the game and only needs F8. While you are not
+fishing it takes no images. Messages go to `debug/bot.log`. `autostart.cmd remove`
+undoes this.
+
 After starting you can use other windows: the clicks go straight to Icarus and
 your mouse stays free. Do not minimize Icarus, or the bot pauses until the
 window is back. F8 stops it from any window.
@@ -41,6 +46,7 @@ Windows 10 or 11 and Python 3.10.
 | `vision.py` | reads hook marker, catch panel and rod |
 | `control.py` | decides when to hold the button in the minigame |
 | `capture.py`, `mouse.py` | window capture and mouse input |
+| `autostart.cmd`, `autostart.ps1` | start the bot hidden with Windows |
 | `record.py`, `replay.py` | record a session, run the detection over it |
 | `test_bot.py` | tests against a simulated game |
 

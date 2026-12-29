@@ -101,7 +101,7 @@ def _client_size(hwnd: int) -> tuple[int, int]:
     return rect.right, rect.bottom
 
 
-def find_game_window() -> int:
+def find_game_window(min_width: int = 0) -> int:
     """Return the largest visible window of the game process.
 
     Matching the executable, not the title, avoids browser tabs about Icarus.
@@ -111,7 +111,8 @@ def find_game_window() -> int:
     def visit(hwnd, _):
         if user32.IsWindowVisible(hwnd) and _exe_name(hwnd) == GAME_EXE:
             width, height = _client_size(hwnd)
-            found.append((width * height, hwnd))
+            if width >= min_width:
+                found.append((width * height, hwnd))
         return True
 
     user32.EnumWindows(WNDENUMPROC(visit), 0)

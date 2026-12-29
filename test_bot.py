@@ -200,5 +200,66 @@ class PauseAndResume(unittest.TestCase):
         self.assertEqual((beeps, held), ([2], set()))
 
 
+class RunLoop(unittest.TestCase):
+    def run_with(self, keys, foreground=True):
+        """Play back F8 states; the game window closes when they run out."""
+        keys = iter([False, *keys])
+        state = {"open": True, "frames": 0, "toggles": []}
+
+        def f8_down():
+            try:
+                return next(keys)
+            except StopIteration:
+                state["open"] = False
+                return False
+
+        class Capture:
+            hwnd = 1
+
+            def __init__(self, hwnd=None):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def is_foreground(self):
+                return foreground
+
+            def next_frame(self, after=-1, timeout=0):
+                if not state["open"]:
+                    raise bot.CaptureError("closed")
+                state["frames"] += 1
+                return mock.Mock(time=float(state["frames"]), image="image")
+
+        class Session:
+            def __init__(self, *_):
+                self.fisher = None
+
+            def update(self, now, image, foreground, toggled):
+                if toggled:
+                    self.fisher = None if self.fisher else "fishing"
+                    state["toggles"].append(bool(self.fisher))
+
+        with mock.patch.multiple(
+            bot, f8_down=f8_down, window_exists=lambda _: state["open"], WindowCapture=Capture,
+            Session=Session, Mouse=mock.Mock(), log=lambda _: None, IDLE_POLL=0,
+        ):
+            bot.run()
+        return state["toggles"], state["frames"]
+
+    def test_takes_no_images_while_idle(self):
+        self.assertEqual(self.run_with([False] * 20), ([], 0))
+
+    def test_f8_starts_and_stops_once_per_press(self):
+        toggles, _ = self.run_with([True, True, True, False, False, True, True, False])
+        self.assertEqual(toggles, [True, False])
+
+    def test_f8_in_another_window_does_not_start(self):
+        self.assertEqual(self.run_with([True, False], foreground=False), ([], 0))
+
+
 if __name__ == "__main__":
     unittest.main()

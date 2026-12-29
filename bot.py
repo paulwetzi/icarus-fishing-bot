@@ -9,13 +9,14 @@ from __future__ import annotations
 import argparse
 import csv
 import ctypes
+import sys
 import time
 import winsound
 from pathlib import Path
 
 import cv2
 
-from capture import CaptureError, WindowCapture
+from capture import CaptureError, WindowCapture, find_game_window
 from control import ZoneController
 from mouse import Mouse
 from vision import find_hook, holds_rod, read_minigame
@@ -39,6 +40,9 @@ ROD_BACK = 1.0  # s the rod must be visible again before fishing continues
 ROD_AWAY_LIMIT = 60.0  # s without the rod until fishing ends
 FRAME_TIMEOUT = 2.0  # s without a new image while the game is in front
 MAX_FAILED_CASTS = 4
+IDLE_POLL = 0.03  # s between looks at F8 while not fishing
+WATCH_POLL = 3.0  # s between looks for the game window
+MIN_GAME_WIDTH = 1000  # px; the loading window is smaller
 
 
 class StopFishing(Exception):
@@ -195,7 +199,8 @@ class Fisher:
 
 
 def log(message: str) -> None:
-    print(f"{time.strftime('%H:%M:%S')}  {message}", flush=True)
+    if sys.stdout:
+        print(f"{time.strftime('%H:%M:%S')}  {message}", flush=True)
 
 
 def beep(times: int) -> None:
@@ -315,47 +320,92 @@ class Session:
         beep(2)
 
 
-def run(max_fish: int | None, start: bool = False) -> None:
-    user32 = ctypes.windll.user32
-    # A named mutex disappears with its process, so it cannot be left behind.
+def f8_down() -> bool:
+    return bool(ctypes.windll.user32.GetAsyncKeyState(VK_F8) & 0x8000)
+
+
+def window_exists(hwnd: int) -> bool:
+    return bool(ctypes.windll.user32.IsWindow(hwnd))
+
+
+def only_instance() -> bool:
+    """A named mutex disappears with its process, so it cannot be left behind."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW(None, False, "IcarusFishingBot")
-    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
-        log("The bot is already running in another window.")
-        return
-    index, f8_before = -1, False
-    with WindowCapture() as capture:
+    return ctypes.get_last_error() != ERROR_ALREADY_EXISTS
+
+
+def run(max_fish: int | None = None, start: bool = False, hwnd: int | None = None) -> None:
+    """Fish on F8 until the game window is closed."""
+    f8_before = f8_down()
+    with WindowCapture(hwnd) as capture:
         mouse = Mouse(capture.hwnd)
         session = Session(mouse, max_fish)
         log("Ready. Hold the rod, look at the water, then press F8 to start or stop.")
         try:
             while True:
-                capture.border_allowed = session.fisher is not None or start
+                f8 = f8_down()
+                toggled, f8_before = f8 and not f8_before, f8
+                idle = session.fisher is None and not start
+                if idle and not (toggled and capture.is_foreground()):
+                    if not window_exists(capture.hwnd):
+                        log("Icarus was closed.")
+                        return
+                    time.sleep(IDLE_POLL)  # no images are taken while the user just plays
+                    continue
+                capture.border_allowed = not idle
                 try:
-                    frame = capture.next_frame(index, timeout=0.05)
-                    index, now, image = frame.index, frame.time, frame.image
+                    frame = capture.next_frame(timeout=1.0 if idle else 0.05)
+                    now, image = frame.time, frame.image
                 except CaptureError:
-                    if not user32.IsWindow(capture.hwnd):
+                    if not window_exists(capture.hwnd):
                         log("Icarus was closed.")
                         return
                     now, image = time.perf_counter(), None
-                f8 = bool(user32.GetAsyncKeyState(VK_F8) & 0x8000)
                 if start and image is not None:
                     start = False
                     session.update(now, image, True, True)
                     continue
-                session.update(now, image, capture.is_foreground(), f8 and not f8_before)
-                f8_before = f8
-        except KeyboardInterrupt:
-            log("Quit")
+                session.update(now, image, idle or capture.is_foreground(), toggled)
         finally:
-            if user32.IsWindow(mouse.hwnd):
+            if window_exists(mouse.hwnd):
                 mouse.finish()
+
+
+def watch(max_fish: int | None = None) -> None:
+    """Wait for Icarus, serve it until it is closed, then wait again."""
+    log("Waiting for Icarus")
+    while True:
+        try:
+            run(max_fish, hwnd=find_game_window(MIN_GAME_WIDTH))
+            log("Waiting for Icarus")
+        except CaptureError:
+            pass  # not running yet, or still showing its small loading window
+        time.sleep(WATCH_POLL)
+
+
+def log_to_file() -> None:
+    """Without a console window the messages would be lost."""
+    folder = Path(__file__).parent / "debug"
+    folder.mkdir(exist_ok=True)
+    sys.stdout = sys.stderr = open(folder / "bot.log", "w", encoding="utf-8")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--max-fish", type=int, help="stop after this many fish")
     parser.add_argument("--start", action="store_true", help="start at once, without F8")
+    parser.add_argument("--watch", action="store_true", help="wait for Icarus and stay ready for its next start")
     options = parser.parse_args()
-    run(options.max_fish, options.start)
+    if not only_instance():
+        log("The bot is already running. Press F8 in Icarus to start fishing.")
+        sys.exit()
+    if sys.stdout is None:  # started with pythonw
+        log_to_file()
+    try:
+        if options.watch:
+            watch(options.max_fish)
+        else:
+            run(options.max_fish, options.start)
+    except KeyboardInterrupt:
+        log("Quit")
