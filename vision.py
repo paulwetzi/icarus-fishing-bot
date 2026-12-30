@@ -24,16 +24,15 @@ ROD_KEYS = (2472, 1003, 2516, 1177)  # mouse and key symbols shown while holding
 ROD_MARGIN = 12
 
 ASSETS = Path(__file__).parent / "assets"
-HOOK_DIAMETER = 34
-# Water without a line scores up to 0.36 with the pale marker, but higher with
-# the yellow one, which looks more like a plain blob.
-HOOK_THRESHOLDS = {"waiting": 0.46, "bite": 0.52}
-HOOK_COLOR = (125, 178, 165)  # BGR of the pale marker, the same by day and night
+# The lines of the hook marker are opaque and always have the same colour. The
+# yellow filling lets the water shine through, so it is no use for the detection.
+HOOK_COLORS = {"waiting": (125, 178, 165), "bite": (30, 165, 232)}  # BGR
 HOOK_COLOR_SPREAD = 45
 HOOK_SIZES = (1.0, 1.12, 1.06, 0.94)  # the marker shrinks and grows slightly
-# With the line in the water scores are at least 0.52, without it at most 0.34.
+# The bite marker scores at least 0.56, other things at most 0.35. The pale one
+# scores 0.44 or more on most water, but can get lost on very bright water.
 HOOK_THRESHOLD = 0.43
-BITE_THRESHOLD = 0.52
+ROD_THRESHOLD = 0.8  # with the rod at least 0.96, otherwise at most 0.5
 
 
 @dataclass(frozen=True)
@@ -120,30 +119,33 @@ def _read_asset(name: str, flags: int) -> np.ndarray:
     return image
 
 
-def _hook_likeness(image: np.ndarray) -> np.ndarray:
-    """How close every pixel is to the colour of the pale marker, slightly blurred."""
-    distance = cv2.absdiff(image, np.array((*HOOK_COLOR, 0), np.float64))
+def _likeness(image: np.ndarray, color: tuple[int, int, int]) -> np.ndarray:
+    """How close every pixel is to a colour (0..100), slightly blurred."""
+    distance = cv2.absdiff(image, np.array((*color, 0), np.float64))
     squared = cv2.transform(cv2.multiply(distance, distance, dtype=cv2.CV_32F), np.ones((1, 3)))
     likeness = cv2.exp(squared / (-2 * HOOK_COLOR_SPREAD**2)) * 100
     return cv2.GaussianBlur(likeness, (0, 0), 0.8)
 
 
-@lru_cache(maxsize=2)
-def _waiting_templates(height: int) -> list[np.ndarray]:
-    template = _hook_likeness(_read_asset("hook_waiting.png", cv2.IMREAD_COLOR))
+@lru_cache(maxsize=4)
+def _hook_templates(kind: str, height: int) -> list[np.ndarray]:
+    template = _likeness(_read_asset(f"hook_{kind}.png", cv2.IMREAD_COLOR), HOOK_COLORS[kind])
     scale = height / REFERENCE_HEIGHT
+    interpolation = cv2.INTER_AREA if scale < 0.9 else cv2.INTER_LINEAR
     return [
-        cv2.resize(template, None, fx=scale * size, fy=scale * size, interpolation=cv2.INTER_LINEAR)
+        cv2.resize(template, None, fx=scale * size, fy=scale * size, interpolation=interpolation)
         for size in HOOK_SIZES
     ]
 
 
-def find_waiting_marker(image: np.ndarray) -> float:
-    """Return how well the best spot matches the pale marker (0..1)."""
-    likeness = _hook_likeness(crop(image, HOOK_AREA))
+def hook_score(image: np.ndarray, kind: str) -> float:
+    """Return how well the best spot matches the "waiting" or "bite" marker (0..1)."""
+    likeness = _likeness(crop(image, HOOK_AREA), HOOK_COLORS[kind])
+    if likeness.max() < 15:
+        return 0.0  # the colour does not occur at all
     squares = likeness * likeness
     best = 0.0
-    for template in _waiting_templates(image.shape[0]):
+    for template in _hook_templates(kind, image.shape[0]):
         scores = cv2.matchTemplate(likeness, template, cv2.TM_CCOEFF_NORMED)
         height, width = template.shape
         rows, columns = scores.shape
@@ -157,67 +159,35 @@ def find_waiting_marker(image: np.ndarray) -> float:
     return best
 
 
-@lru_cache(maxsize=2)
-def _bite_template(height: int) -> np.ndarray:
-    scale = height / REFERENCE_HEIGHT
-    template = _read_asset("hook_bite.png", cv2.IMREAD_GRAYSCALE)
-    return cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-
-
-def find_bite_marker(image: np.ndarray) -> bool:
-    region = crop(image, HOOK_AREA)
-    template = _bite_template(image.shape[0])
-    scores = cv2.matchTemplate(region.max(axis=2), template, cv2.TM_CCOEFF_NORMED)
-    _, score, _, (x, y) = cv2.minMaxLoc(scores)
-    if score < BITE_THRESHOLD:
-        return False
-    height, width = template.shape
-    patch = region[y : y + height, x : x + width]
-    lines = patch[template >= np.percentile(template, 80)].astype(np.int16)
-    blue, _, red = np.median(lines, axis=0)
-    return bool(red - blue > 60)
-
-
-def find_yellow_disc(image: np.ndarray, area=HOOK_AREA) -> bool:
-    """Colour-only search for the bite marker, independent of the background."""
-    region = crop(image, area)
-    hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
-    yellow = cv2.inRange(hsv, (17, 170, 70), (27, 255, 255))
-    count, _, stats, _ = cv2.connectedComponentsWithStats(yellow)
-    diameter = HOOK_DIAMETER * image.shape[0] / REFERENCE_HEIGHT
-    for _, _, width, height, pixels in stats[1:count]:
-        if (
-            0.8 < width / height < 1.25
-            and 0.75 * diameter < width < 1.35 * diameter
-            and pixels > 0.6 * width * height
-        ):
-            return True
-    return False
-
-
 def find_hook(image: np.ndarray) -> str | None:
     """Return "waiting", "bite" or None."""
-    if find_yellow_disc(image) or find_bite_marker(image):
-        return "bite"
-    return "waiting" if find_waiting_marker(image) > HOOK_THRESHOLD else None
+    for kind in ("bite", "waiting"):
+        if hook_score(image, kind) > HOOK_THRESHOLD:
+            return kind
+    return None
 
 
 @lru_cache(maxsize=2)
-def _rod_template(height: int) -> np.ndarray:
-    template = _read_asset("rod_keys.png", cv2.IMREAD_GRAYSCALE)
+def _rod_template(height: int) -> tuple[np.ndarray, np.ndarray]:
+    """The key symbols and a mask that leaves out the scenery between them."""
+    asset = _read_asset("rod_keys.png", cv2.IMREAD_UNCHANGED)
     scale = height / REFERENCE_HEIGHT
-    return cv2.resize(template, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    asset = cv2.resize(asset, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    mask = (asset[:, :, 3] > 250).astype(np.float32)
+    return asset[:, :, :3].max(axis=2).astype(np.float32), mask
 
 
-def holds_rod(image: np.ndarray) -> bool:
-    """True if the rod is in hand and no menu covers the game.
-
-    Scores are at least 0.95 with the rod and at most 0.6 with other tools or menus.
-    """
+def rod_score(image: np.ndarray) -> float:
+    """Return how well the key symbols of the rod match (0..1), whatever is behind them."""
     left, top, right, bottom = ROD_KEYS
     margin = ROD_MARGIN
+    height, width = image.shape[:2]
+    if width * 9 > height * 16:  # wider than 16:9: the symbols stay at the right edge
+        image = image[:, width - height * 16 // 9 :]
     region = crop(image, (left - margin, top - margin, right + margin, bottom + margin))
+    template, mask = _rod_template(image.shape[0])
     scores = cv2.matchTemplate(
-        region.max(axis=2), _rod_template(image.shape[0]), cv2.TM_CCOEFF_NORMED
+        region.max(axis=2).astype(np.float32), template, cv2.TM_CCOEFF_NORMED, mask=mask
     )
-    return float(scores.max()) > 0.8
+    scores[~np.isfinite(scores) | (scores > 1.01)] = 0  # flat areas divide by zero
+    return float(scores.max())

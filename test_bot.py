@@ -1,9 +1,14 @@
 """Tests of the fishing loop against a small simulated game (no Icarus needed)."""
 
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import cv2
+import numpy as np
+
 import bot
+import vision
 from vision import Minigame
 
 
@@ -112,14 +117,21 @@ class FishingLoop(unittest.TestCase):
     def test_works_when_only_the_yellow_marker_is_visible(self):
         self.assertGreaterEqual(self.play(FakeGame(bite_after=20, marker_visible=False), 120).caught, 2)
 
+    def test_waits_for_the_bite_when_the_marker_disappears(self):
+        def lose_sight(game):
+            game.marker_visible = game.now - game.changed < 6
+
+        fisher = self.play(FakeGame(bite_after=25), 120, during=lose_sight)
+        self.assertGreaterEqual(fisher.caught, 2)
+        self.assertEqual(fisher.failed_casts, 0)
+
     def test_stops_when_casting_never_works(self):
         game = FakeGame(castable=False)
         fisher = bot.Fisher(game, log=lambda _: None)
-        fisher.marker_works = True
         with mock.patch.multiple(
             bot, find_hook=game.hook, read_minigame=game.minigame
         ), self.assertRaises(bot.StopFishing):
-            while game.now < 90:
+            while game.now < 200:
                 game.tick()
                 fisher.step(game.now, None)
 
@@ -137,7 +149,7 @@ class PauseAndResume(unittest.TestCase):
                     bot,
                     find_hook=game.hook,
                     read_minigame=game.minigame,
-                    holds_rod=lambda _: True,
+                    rod_score=lambda _: 1.0,
                     beep=beeps.append,
                     log=lambda _: None,
                     save_trace=lambda _: None,
@@ -162,12 +174,12 @@ class PauseAndResume(unittest.TestCase):
         game.finish = lambda: [game.set(b, False) for b in list(game.held)]
         game.keep_active = lambda: True
         session, beeps, held = bot.Session(game), [], set()
-        in_menu = lambda _: not menu_from < game.now < menu_until
+        in_menu = lambda _: float(not menu_from < game.now < menu_until)
         with mock.patch.multiple(
             bot,
             find_hook=game.hook,
             read_minigame=game.minigame,
-            holds_rod=in_menu,
+            rod_score=in_menu,
             beep=beeps.append,
             log=lambda _: None,
             save_trace=lambda _: None,
@@ -259,6 +271,31 @@ class RunLoop(unittest.TestCase):
 
     def test_f8_in_another_window_does_not_start(self):
         self.assertEqual(self.run_with([True, False], foreground=False), ([], 0))
+
+
+class Vision(unittest.TestCase):
+    """Cut-outs of real game images, pasted into an otherwise empty screen."""
+
+    def screen(self, name, left, top, height=1440):
+        cutout = cv2.imread(str(Path(__file__).parent / "test_images" / f"{name}.png"))
+        image = np.zeros((1440, 2560, 3), np.uint8)
+        image[top : top + cutout.shape[0], left : left + cutout.shape[1]] = cutout
+        return cv2.resize(image, (height * 16 // 9, height), interpolation=cv2.INTER_AREA)
+
+    def test_reads_the_hook_marker(self):
+        expected = {"night_waiting": "waiting", "night_bite": "bite", "dusk_waiting": "waiting",
+                    "low_waiting": "waiting", "low_bite": "bite", "low_water": None, "snow_bite": "bite"}
+        for name, kind in expected.items():
+            for height in (1440, 1080):
+                with self.subTest(name=name, height=height):
+                    self.assertEqual(vision.find_hook(self.screen(name, 1180, 800, height)), kind)
+
+    def test_sees_the_rod_in_front_of_any_scenery(self):
+        for name, rod in {"night_rod": True, "low_rod": True, "night_other_tool": False}.items():
+            for height in (1440, 1080):
+                with self.subTest(name=name, height=height):
+                    score = vision.rod_score(self.screen(name, 2440, 980, height))
+                    self.assertEqual(score > vision.ROD_THRESHOLD, rod)
 
 
 if __name__ == "__main__":

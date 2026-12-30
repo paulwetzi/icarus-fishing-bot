@@ -298,7 +298,8 @@ class WindowCapture:
             return None
         left, top, right, bottom = _client_box(self.hwnd)
         image = frame.to_numpy()[top:bottom, left:right, :3]
-        return image.copy() if image.size else None
+        # The first image of a new session can be entirely black; the game never is.
+        return image.copy() if image[::16, ::16].any() else None
 
     def _grab_bordered(self) -> np.ndarray | None:
         if self._bordered is None:

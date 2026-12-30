@@ -19,15 +19,17 @@ import cv2
 from capture import CaptureError, WindowCapture, find_game_window
 from control import ZoneController
 from mouse import Mouse
-from vision import find_hook, holds_rod, read_minigame
+from vision import ROD_THRESHOLD, find_hook, read_minigame, rod_score
 
 VK_F8 = 0x77
 ERROR_ALREADY_EXISTS = 183
 
 CAST_HOLD = 1.3  # s; shorter presses do not cast
 CAST_TIMEOUT = 3.0  # s until the hook marker must be visible
-MARKER_LOST = 20.0  # s without marker before the line counts as gone; reeling in too early loses fish
-BITE_TIMEOUT = 60.0  # s without a bite before casting again; bites usually come after 25 s
+MARKER_LOST = 5.0  # s without the pale marker before it counts as not visible
+# 130 of 131 measured bites came 21 to 28 s after the cast.
+BITE_TIMEOUT = 60.0  # s without a bite before casting again
+UNSEEN_TIMEOUT = 35.0  # the same while the pale marker is not visible, so the line may be gone
 CLICK = 0.12
 HOOK_HOLD = 0.8  # s to hold while waiting for the minigame to open
 HOOK_RETRY = 1.2
@@ -56,7 +58,6 @@ class Fisher:
         self.mouse = mouse
         self.log = log
         self.caught = self.lost = self.failed_casts = 0
-        self.marker_works = False  # the pale marker has been recognised before
         self.state = "ready"
         self.since = 0.0
         self.last_marker = 0.0
@@ -87,7 +88,6 @@ class Fisher:
         if read_minigame(image):
             self._start_minigame(now)
         elif find_hook(image):
-            self.marker_works = True
             self.last_marker = now
             self._enter("waiting", now)
         else:
@@ -104,18 +104,15 @@ class Fisher:
         marker = find_hook(image)
         self.streak = self.streak + 1 if marker else 0
         if self.streak >= 3:
-            self.marker_works = True
             self.failed_casts = 0
             self.last_marker = now
             self.log("Waiting for a bite")
             self._enter("waiting", now)
         elif now - self.since > CAST_TIMEOUT:
-            if self.marker_works:
-                self.on_failed_cast(image)
-                self._cast_failed(now, "no hook marker after casting")
-            else:
-                self.log("Hook marker not recognised, waiting for the yellow bite signal")
-                self._enter("waiting", now)
+            # The pale marker is hard to see on bright water, the bite signal is not.
+            self.log("Hook marker not visible, waiting for a bite anyway")
+            self.last_marker = self.since
+            self._enter("waiting", now)
 
     def _cast_failed(self, now: float, reason: str) -> None:
         self.failed_casts += 1
@@ -142,10 +139,11 @@ class Fisher:
             self._enter("hooking", now)
         elif read_minigame(image):
             self._start_minigame(now)
-        elif self.marker_works and now - self.last_marker > MARKER_LOST:
-            self._cast_failed(now, "hook marker disappeared")
-        elif now - self.since > BITE_TIMEOUT:
-            self._cast_failed(now, "no bite")
+            return
+        visible = now - self.last_marker <= MARKER_LOST
+        if self.state == "waiting" and now - self.since > (BITE_TIMEOUT if visible else UNSEEN_TIMEOUT):
+            self.on_failed_cast(image)
+            self._cast_failed(now, "no bite" if visible else "no bite and no hook marker")
 
     def _hooking(self, now: float, image) -> None:
         # Keep holding until the minigame is open. The game misses an earlier
@@ -244,8 +242,9 @@ class Session:
         """Call for every frame, with image None if no new one arrived."""
         if self.fisher is None:
             if toggled and foreground:
-                if image is None or not holds_rod(image):
-                    log("Not started: take the rod in hand and close all menus first.")
+                score = 0.0 if image is None else rod_score(image)
+                if score <= ROD_THRESHOLD:
+                    log(f"Not started: take the rod in hand and close all menus first (score {score:.2f}).")
                     beep(2)
                     return
                 log("Started")
@@ -287,7 +286,7 @@ class Session:
 
     def _rod_ready(self, now: float, image) -> bool:
         """Never click into menus or with another tool in hand."""
-        if not holds_rod(image):
+        if rod_score(image) <= ROD_THRESHOLD:
             self.rod_back_since = None
             if self.rod_away_since is None:
                 self.rod_away_since = now

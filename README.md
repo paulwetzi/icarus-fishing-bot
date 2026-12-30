@@ -48,12 +48,14 @@ Windows 10 or 11 and Python 3.10.
 | `capture.py`, `mouse.py` | window capture and mouse input |
 | `autostart.cmd`, `autostart.ps1` | start the bot hidden with Windows |
 | `record.py`, `replay.py` | record a session, run the detection over it |
-| `test_bot.py` | tests against a simulated game |
+| `test_bot.py`, `test_images/` | tests against a simulated game and real image cut-outs |
 
 ## Limits
 
-Measured at 2560x1440, with the wooden rod. Other 16:9 resolutions
-are scaled but untested.
+Measured at 2560x1440 with the wooden rods, on high and low graphics settings. The
+detection only uses opaque parts of the HUD, so graphics settings, time of day and
+scenery should not matter. 720p, 1080p and 4K were only checked with rescaled
+images, ultrawide screens not at all. The bait key must be R, as by default.
 
 ## License
 
